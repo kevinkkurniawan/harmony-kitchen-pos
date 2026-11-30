@@ -23,6 +23,7 @@ export interface EffectivePriceResult {
 
 /**
  * Unit price of one cart line, matching the legacy POS (sp_SPSalesPOSDetail_CalculateDiscount):
+ * - Mode Olshop (online-shop orders) always uses the retail price, whatever the qty.
  * - Override Grosir 1 (reseller mode) prices every item at grosir 1.
  * - Otherwise the line qty picks the band of the item's K category (qtyMin..qtyMax, inclusive);
  *   a qty outside every band, like K3 above 12 pcs, stays at the retail price.
@@ -31,9 +32,11 @@ export interface EffectivePriceResult {
 export function calculateEffectivePrice(
   item: WholesaleItemPrices,
   qty: number,
-  isCartOverrideGrosir1 = false
+  isCartOverrideGrosir1 = false,
+  isOlshop = false
 ): EffectivePriceResult {
   const retailPrice = Number(item.price) || 0;
+  if (isOlshop) return { effectivePrice: retailPrice, priceSource: 'RETAIL' };
   const grosir = { 1: Number(item.grosir1) || 0, 2: Number(item.grosir2) || 0, 3: Number(item.grosir3) || 0 };
 
   if (isCartOverrideGrosir1) {

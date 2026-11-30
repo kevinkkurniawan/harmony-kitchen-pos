@@ -21,6 +21,7 @@ import {
   UserCheck,
   User as UserIcon,
   ShieldAlert,
+  ShoppingBag,
 } from 'lucide-react';
 import { Product, CartItem, Customer, ShiftSummary, PaymentMethod } from '@/types/pos';
 import { POSUser } from '@/types/user';
@@ -53,6 +54,9 @@ export default function POSClient() {
 
   const [theme, setTheme] = useState<'dark' | 'light'>('light');
   const [isOverrideGrosir1, setIsOverrideGrosir1] = useState(false);
+  // Mode Olshop: online-shop orders (Shopee etc.) always at retail price, no grosir potongan on the receipt.
+  // It stays on across sales and reloads until switched off, since online orders come in batches.
+  const [isOlshop, setIsOlshop] = useState(false);
   // PIN accepted for the current sale: unlocks Override Grosir 1 and manual discounts, cleared when the sale ends
   const [authPin, setAuthPin] = useState<string | null>(null);
   const [pinRequest, setPinRequest] = useState<{ title: string; askName?: boolean; onSuccess: (pin: string, name: string) => void } | null>(null);
@@ -170,8 +174,8 @@ export default function POSClient() {
     return () => clearInterval(timer);
   }, []);
 
-  // Unit price of a line: Override Grosir 1, else the item's K category band for this qty (same rule as checkout)
-  const computeItemPricing = useCallback((product: Product, quantity: number, override: boolean) => {
+  // Unit price of a line: Mode Olshop, Override Grosir 1, else the item's K category band for this qty (same rule as checkout)
+  const computeItemPricing = useCallback((product: Product, quantity: number, override: boolean, olshop: boolean) => {
     const calc = calculateEffectivePrice(
       {
         price: product.priceRetail,
@@ -181,7 +185,8 @@ export default function POSClient() {
         promoRules: product.promoRules,
       },
       quantity,
-      override
+      override,
+      olshop
     );
     const priceType: CartItem['priceType'] = calc.priceSource === 'OVERRIDE_GROSIR_1'
       ? 'override_grosir1'
@@ -198,12 +203,15 @@ export default function POSClient() {
         setIsLoginOpen(false);
       }
 
+      const savedOlshop = localStorage.getItem('hk_pos_olshop') === '1';
+      setIsOlshop(savedOlshop);
+
       const savedCart = localStorage.getItem('hk_pos_cart');
       // Override is off after a reload, so lines saved at Grosir 1 go back to their normal price
       if (savedCart) {
         setCart((JSON.parse(savedCart) as CartItem[]).map((item) => {
           if (item.priceType !== 'override_grosir1') return item;
-          const { selectedPrice, priceType } = computeItemPricing(item.product, item.quantity, false);
+          const { selectedPrice, priceType } = computeItemPricing(item.product, item.quantity, false, savedOlshop);
           return { ...item, selectedPrice, priceType, discount: Math.min(item.discount || 0, selectedPrice) };
         }));
       }
@@ -241,6 +249,12 @@ export default function POSClient() {
 
   useEffect(() => {
     if (!isInitialized) return;
+    if (isOlshop) localStorage.setItem('hk_pos_olshop', '1');
+    else localStorage.removeItem('hk_pos_olshop');
+  }, [isOlshop, isInitialized]);
+
+  useEffect(() => {
+    if (!isInitialized) return;
     if (selectedCustomer) localStorage.setItem('hk_pos_customer', JSON.stringify(selectedCustomer));
     else localStorage.removeItem('hk_pos_customer');
   }, [selectedCustomer, isInitialized]);
@@ -260,11 +274,11 @@ export default function POSClient() {
     }
   }, [activeTransactionNo, isInitialized]);
 
-  // Recalculate cart prices when Override Grosir 1 changes; a potongan never exceeds the new price
-  const applyPricingToCart = useCallback((override: boolean) => {
+  // Recalculate cart prices when Override Grosir 1 / Mode Olshop changes; a potongan never exceeds the new price
+  const applyPricingToCart = useCallback((override: boolean, olshop: boolean) => {
     setCart((prevCart) =>
       prevCart.map((item) => {
-        const { selectedPrice, priceType } = computeItemPricing(item.product, item.quantity, override);
+        const { selectedPrice, priceType } = computeItemPricing(item.product, item.quantity, override, olshop);
         return { ...item, selectedPrice, priceType, discount: Math.min(item.discount || 0, selectedPrice) };
       })
     );
@@ -287,9 +301,11 @@ export default function POSClient() {
   };
 
   const handleToggleOverrideGrosir1 = () => {
+    // The two modes exclude each other: switching Override Grosir 1 on turns Mode Olshop off
     const apply = (next: boolean) => {
       setIsOverrideGrosir1(next);
-      applyPricingToCart(next);
+      if (next) setIsOlshop(false);
+      applyPricingToCart(next, false);
     };
     if (isOverrideGrosir1) {
       apply(false);
@@ -309,6 +325,17 @@ export default function POSClient() {
     });
   };
 
+  // No PIN: Mode Olshop only removes the grosir price, it never lowers what the customer pays
+  const handleToggleOlshop = () => {
+    const next = !isOlshop;
+    setIsOlshop(next);
+    if (next && isOverrideGrosir1) {
+      setIsOverrideGrosir1(false);
+      setResellerName('');
+    }
+    applyPricingToCart(false, next);
+  };
+
   const handleSaveItemDiscount = (target: CartItem, discount: number) => {
     setCart((prevCart) => prevCart.map((item) => (item === target ? { ...item, discount } : item)));
     setDiscountItem(null);
@@ -325,7 +352,7 @@ export default function POSClient() {
       newQty = prevCart[existingIndex].quantity + scanQty;
     }
 
-    const { selectedPrice, priceType } = computeItemPricing(product, newQty, isOverrideGrosir1);
+    const { selectedPrice, priceType } = computeItemPricing(product, newQty, isOverrideGrosir1, isOlshop);
 
     let nextCart: CartItem[];
     if (existingIndex > -1) {
@@ -398,14 +425,14 @@ export default function POSClient() {
     })();
 
     setScanQty(1);
-  }, [isOverrideGrosir1, computeItemPricing, playBeep, scanQty, currentUser, selectedCustomer]);
+  }, [isOverrideGrosir1, isOlshop, computeItemPricing, playBeep, scanQty, currentUser, selectedCustomer]);
 
   const updateQty = (index: number, delta: number) => {
     const updated = [...cartRef.current];
     if (!updated[index]) return;
     const newQty = updated[index].quantity + delta;
     const product = updated[index].product;
-    const { selectedPrice, priceType } = computeItemPricing(product, Math.max(newQty, 1), isOverrideGrosir1);
+    const { selectedPrice, priceType } = computeItemPricing(product, Math.max(newQty, 1), isOverrideGrosir1, isOlshop);
 
     // Sync before the early-exit below: quantity 0 makes the server delete the line,
     // otherwise a removed item stays in the transaction and checkout totals mismatch.
@@ -625,7 +652,7 @@ export default function POSClient() {
     const receiptSnapshot = {
       cart: [...cart],
       cashPaid: finalCashPaid,
-      orderType: isOverrideGrosir1 ? 'Grosir (Override G1)' : 'Retail',
+      orderType: isOverrideGrosir1 ? 'Grosir (Override G1)' : isOlshop ? 'Olshop' : 'Retail',
       customer: selectedCustomer,
       resellerName: isOverrideGrosir1 ? resellerName : '',
       paymentMethod: finalPaymentMethod as PaymentMethod,
@@ -656,6 +683,7 @@ export default function POSClient() {
         cashPaid: finalCashPaid,
         isOverrideGrosir: isOverrideGrosir1,
         isOverrideGrosir1: isOverrideGrosir1,
+        isOlshop,
         resellerName: isOverrideGrosir1 ? resellerName : undefined,
         pin: needsPin ? authPin : undefined,
         customerId: selectedCustomer?.id || null,
@@ -845,7 +873,7 @@ export default function POSClient() {
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-2 text-amber-600">
             <FileText className="w-4 h-4" />
-            <span className="font-bold">Mode {isOverrideGrosir1 ? 'Grosir' : 'Retail'}</span>
+            <span className="font-bold">Mode {isOverrideGrosir1 ? 'Grosir' : isOlshop ? 'Olshop' : 'Retail'}</span>
           </div>
 
           {/* ⚡ OVERRIDE SEMUA KE GROSIR 1 TOGGLE */}
@@ -861,6 +889,21 @@ export default function POSClient() {
             <Zap className="w-3.5 h-3.5" />
             <span>Override Grosir 1</span>
             {isOverrideGrosir1 && <span className="text-[10px] bg-amber-900 px-1 rounded font-mono">ON</span>}
+          </button>
+
+          {/* MODE OLSHOP TOGGLE: retail price for any qty */}
+          <button
+            onClick={handleToggleOlshop}
+            className={`cursor-pointer px-3 py-1 rounded-lg text-xs font-black flex items-center gap-1.5 transition-all ${
+              isOlshop
+                ? 'bg-orange-600 text-white ring-2 ring-orange-400 shadow-md'
+                : isDark ? 'bg-slate-700 text-slate-300 hover:bg-slate-600' : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+            }`}
+            title="Pesanan online (Shopee dll): selalu harga retail, aturan grosir tidak dipakai"
+          >
+            <ShoppingBag className="w-3.5 h-3.5" />
+            <span>Mode Olshop</span>
+            {isOlshop && <span className="text-[10px] bg-orange-900 px-1 rounded font-mono">ON</span>}
           </button>
         </div>
 
@@ -933,6 +976,11 @@ export default function POSClient() {
                 {isOverrideGrosir1 && (
                   <span className="px-2 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-black">
                     OVERRIDE GROSIR 1 AKTIF{resellerName && ` · ${resellerName}`}
+                  </span>
+                )}
+                {isOlshop && (
+                  <span className="px-2 py-0.5 rounded bg-orange-500 text-white text-[10px] font-black">
+                    MODE OLSHOP AKTIF · HARGA RETAIL
                   </span>
                 )}
               </div>

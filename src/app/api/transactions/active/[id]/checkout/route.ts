@@ -21,6 +21,7 @@ export async function POST(request: Request, props: { params: Promise<{ id: stri
       voucherCode,
       isOverrideGrosir,
       isOverrideGrosir1,
+      isOlshop,
       resellerName,
       total,
       paymentMethod,
@@ -36,7 +37,9 @@ export async function POST(request: Request, props: { params: Promise<{ id: stri
     const sessionUser = auth.user;
     const cashierName = sessionUser.name || sessionUser.username || 'Kasir';
 
-    const overrideActive = Boolean(isOverrideGrosir || isOverrideGrosir1);
+    // Mode Olshop: retail price only (marketplace prices have no grosir), so it wins over Override Grosir 1
+    const olshopActive = Boolean(isOlshop);
+    const overrideActive = !olshopActive && Boolean(isOverrideGrosir || isOverrideGrosir1);
     // Reseller name typed when Override Grosir 1 was switched on (old POS: CustomerName on the sale)
     const customerName = overrideActive && typeof resellerName === 'string' && resellerName.trim()
       ? resellerName.trim().slice(0, 50)
@@ -165,7 +168,8 @@ export async function POST(request: Request, props: { params: Promise<{ id: stri
             promoRules: promoRules.get(Number(inv?.promobundle)) || null,
           },
           itemQty,
-          overrideActive
+          overrideActive,
+          olshopActive
         );
 
         // disc is per pcs, as the legacy POS stores it: subtotal = qty * (price - disc)
@@ -249,6 +253,7 @@ export async function POST(request: Request, props: { params: Promise<{ id: stri
           modifieduser: cashierName,
           status: 'COMPLETED',
           isoverridegrosir: overrideActive,
+          isonline: olshopActive,
           manualdiscountmode: rawDiscountValue > 0 ? (manualDiscountMode || 'NOMINAL') : null,
           manualdiscountvalue: rawDiscountValue > 0 ? (manualDiscountValue !== undefined ? Number(manualDiscountValue) : 0) : 0,
           manualdiscountamount: calcResult.manualDiscountAmount,

@@ -86,7 +86,7 @@ describe('POS Canonical Sales Calculation Suite', () => {
   ];
   const K3: PromoRule[] = [{ tier: 3, qtyMin: 3, qtyMax: 12 }];
   const knife = { price: 32000, grosir1: 28000, grosir2: 30000, grosir3: 31000 };
-  const price = (item: WholesaleItemPrices, qty: number, override = false) => calculateEffectivePrice(item, qty, override).effectivePrice;
+  const price = (item: WholesaleItemPrices, qty: number, override = false, olshop = false) => calculateEffectivePrice(item, qty, override, olshop).effectivePrice;
 
   it('K1 bands: 12 pcs grosir 3, 60 pcs grosir 2, 120 pcs grosir 1', () => {
     const item = { ...knife, promoRules: K1 };
@@ -114,6 +114,12 @@ describe('POS Canonical Sales Calculation Suite', () => {
   it('Override Grosir 1 prices any qty at grosir 1, retail when grosir 1 is not set', () => {
     assert.strictEqual(price({ ...knife, promoRules: K1 }, 1, true), 28000);
     assert.strictEqual(calculateEffectivePrice({ ...knife, grosir1: 0 }, 1, true).priceSource, 'RETAIL');
+  });
+
+  it('Mode Olshop prices any qty at retail, even with Override Grosir 1 on', () => {
+    assert.strictEqual(price({ ...knife, promoRules: K1 }, 120, false, true), 32000);
+    assert.strictEqual(price({ ...knife, promoRules: K3 }, 12, true, true), 32000);
+    assert.strictEqual(calculateEffectivePrice({ ...knife, promoRules: K1 }, 120, false, true).priceSource, 'RETAIL');
   });
 
   it('Per-pcs potongan is a whole Rupiah between 0 and the unit price', () => {
