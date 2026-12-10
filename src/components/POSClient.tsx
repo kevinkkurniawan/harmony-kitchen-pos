@@ -1025,7 +1025,17 @@ export default function POSClient() {
                         >
                           <div className="min-w-0">
                             <div className="font-bold text-xs">{p.name}</div>
-                            <div className="text-[10px] text-slate-400 font-mono">{p.barcode} • Stok: {p.stock}</div>
+                            <div className="mt-0.5 flex items-center gap-2 flex-wrap">
+                              <span className={`text-[10px] font-mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>{p.barcode}</span>
+                              {/* Solid, larger stock badge: the faint grey text was hard to read on the cashier screen */}
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-xs font-bold whitespace-nowrap ${
+                                  p.stock > 0 ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'
+                                }`}
+                              >
+                                Stok: {p.stock}
+                              </span>
+                            </div>
                           </div>
                           {/* Grosir 1-3 under the retail price, like the old item lookup grid (Komplain Kasir #4) */}
                           <div className="shrink-0 text-right font-mono">
