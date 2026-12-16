@@ -16,25 +16,33 @@ export async function GET(request: Request) {
     const startOfDay = new Date(Math.floor((Date.now() + WIB_OFFSET_MS) / DAY_MS) * DAY_MS - WIB_OFFSET_MS);
     const endOfDay = new Date(startOfDay.getTime() + DAY_MS - 1);
 
-    const headers = await prisma.t_salesposheader.findMany({
+    // A sale counts for the day it was paid and the cashier who took the payment.
+    // The cart may have been opened earlier (e.g. the evening before), so the header's
+    // createddate/createduser are not the right filter.
+    const payments = await prisma.t_salespayment.findMany({
       where: {
-        createddate: {
+        paymentdate: {
           gte: startOfDay,
           lte: endOfDay,
         },
-        status: 'COMPLETED',
         createduser: cashierName !== 'Kasir' ? cashierName : undefined,
       },
-      orderBy: { createddate: 'asc' },
+      orderBy: { paymentdate: 'asc' },
     });
+    const paidIds = Array.from(new Set(payments.map((p) => Number(p.salesposid))));
+
+    const unorderedHeaders = await prisma.t_salesposheader.findMany({
+      where: {
+        id: { in: paidIds },
+        status: 'COMPLETED',
+      },
+    });
+    const headerById = new Map(unorderedHeaders.map((h) => [h.id, h]));
+    const headers = paidIds.flatMap((id) => headerById.get(id) ?? []);
 
     const headerIds = headers.map((h) => h.id);
     const details = await prisma.t_salesposdetail.findMany({
       where: { salesposheaderid: { in: headerIds } },
-    });
-
-    const payments = await prisma.t_salespayment.findMany({
-      where: { salesposid: { in: headerIds } },
     });
 
     let grossSales = 0;
