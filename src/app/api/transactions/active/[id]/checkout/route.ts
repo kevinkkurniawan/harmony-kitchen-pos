@@ -4,7 +4,14 @@ import { loadPromoRules } from '@/lib/promo-rules';
 import { verifyPOSCapability } from '@/lib/capabilities';
 import { apiError, apiSuccess } from '@/lib/api-response';
 import { calculateCanonicalSalesTotal } from '@/lib/sales-calculation';
-import { getCustomerDiscountPercent, getTaxRates, getVoucherDiscount, isValidPosPin } from '@/lib/pos-rules';
+import {
+  generateInvoiceNo,
+  getCustomerDiscountPercent,
+  getTaxRates,
+  getVoucherDiscount,
+  isValidPosPin,
+  storeDate,
+} from '@/lib/pos-rules';
 
 export async function POST(request: Request, props: { params: Promise<{ id: string }> }) {
   try {
@@ -245,9 +252,17 @@ export async function POST(request: Request, props: { params: Promise<{ id: stri
       }
 
       // 7. Update Header
+      // A sale belongs to the day it is paid. A cart opened on an earlier day and paid today
+      // gets today's date and today's invoice number, so reports and Sales Monitoring show it today.
+      const paidDate = storeDate();
+      const draftDate = existingHeader.salesposdate;
+      const openedEarlier = !draftDate || draftDate.getTime() !== paidDate.getTime();
       const header = await tx.t_salesposheader.update({
         where: { id: transactionId },
         data: {
+          ...(openedEarlier
+            ? { salesposdate: paidDate, salesposno: await generateInvoiceNo(tx) }
+            : {}),
           grandtotal: calcResult.grandTotal,
           remarks: notes || null,
           modifieduser: cashierName,
